@@ -214,6 +214,14 @@ email" verifies wiring.
   recovery notice. This runs inside the passes, so it needs no extra timer or
   CronJob. If every pass is stopped nothing in the app can notice; monitor the
   timers / CronJobs externally as well.
+- **License expiry**: admins (`alert_default_recipients`, else the admin
+  accounts' addresses) are emailed at 60, 30, 14, 7, 3 and 1 days before the
+  license expires. After the expiry date the license keeps working for a grace
+  period (14 days unless the license itself carries a different `grace_days`,
+  maximum 60; `0` means none) with a daily email, a banner and a failing
+  `license` diagnostics check. When the grace period ends, licensed features
+  switch off, including automated signing and renewal, and one final email is
+  sent. The reminders ride the daily expiry-warning pass.
 - **Expiry warnings**: `certheim-expiry-warn.timer` (daily 06:30 UTC) runs
   `app.run_expiry_warnings()`.
 - **Automated renewal**: `certheim-auto-renew.timer` (daily 07:00 UTC) runs
