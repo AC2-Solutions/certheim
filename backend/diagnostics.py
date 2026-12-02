@@ -311,6 +311,16 @@ def check_license(get_setting, db):
     import licensing
     info = licensing.info() or {}
     reason = (info.get("reason") or "")
+    if info.get("in_grace"):
+        try:
+            left = max(0, int((float(info["grace_ends"]) - time.time()) / 86400))
+        except (KeyError, TypeError, ValueError):
+            left = 0
+        return _result("license", "licensing", "error",
+                       "license has EXPIRED; grace period ends in %d day(s)" % left,
+                       "licensed features still work for now. When the grace "
+                       "period ends, automated signing and renewal stop; "
+                       "install a renewed license under Admin -> License")
     if "expired" in reason.lower():
         return _result("license", "licensing", "fail",
                        "license is EXPIRED",

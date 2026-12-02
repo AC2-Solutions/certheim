@@ -210,6 +210,29 @@ def build_mismatch(edition):
             f"data and configuration carry over.")
 
 
+# Grace period. A license that lapses must not take certificate automation
+# down with it on the same day: renewals stop, ACME / EST clients are refused,
+# and the customer's certificates start expiring because of a billing date.
+# For GRACE_DAYS_DEFAULT days after `expires` the license keeps working while
+# every surface says it has expired. The length comes from the signed payload
+# (`grace_days`) when the vendor sets it, never from local configuration, and
+# is capped; 0 restores the old same-day cut-off.
+GRACE_DAYS_DEFAULT = 14
+GRACE_DAYS_MAX = 60
+
+
+def _grace_days(payload):
+    try:
+        d = int(payload.get("grace_days", GRACE_DAYS_DEFAULT))
+    except (TypeError, ValueError):
+        d = GRACE_DAYS_DEFAULT
+    return max(0, min(d, GRACE_DAYS_MAX))
+
+
+def _fmt_day(ts):
+    return time.strftime("%Y-%m-%d", time.gmtime(float(ts)))
+
+
 def info():
     """License status for the admin UI / gating.
     {valid, licensed, reason, customer, edition, build_edition, edition_mismatch,
@@ -226,8 +249,11 @@ def info():
     now = time.time()
     exp = p.get("expires")
     expired = bool(exp and now > float(exp))
+    grace_ends = None
     if expired:
-        return _community("license expired")
+        grace_ends = float(exp) + _grace_days(p) * _SECONDS_PER_DAY
+        if now > grace_ends:
+            return _community("license expired")
     edition = p.get("edition") or "commercial"
     md = p.get("max_domains")
     md = int(md) if md is not None else _default_max_domains(edition)
@@ -238,7 +264,11 @@ def info():
     warnings = _binding_warnings(p)
     if mismatch:
         warnings = warnings + [mismatch]
-    return {
+    if expired:
+        warnings = warnings + [
+            "license expired on %s; licensed features keep working until %s "
+            "(grace period), then stop" % (_fmt_day(exp), _fmt_day(grace_ends))]
+    lic = {
         "valid": True, "licensed": True, "reason": "ok",
         "customer": p.get("customer"), "edition": edition,
         "build_edition": build_mode.EDITION, "edition_mismatch": mismatch or None,
@@ -247,6 +277,11 @@ def info():
         "max_domains": md,
         "bind_host": p.get("bind_host"), "warnings": warnings,
     }
+    # Still valid, but past its date: flag it so every surface can say so.
+    lic["in_grace"], lic["grace_ends"] = expired, grace_ends
+    if expired:
+        lic["expired"], lic["reason"] = True, "expired (grace period)"
+    return lic
 
 
 def entitlements():
@@ -270,8 +305,9 @@ def expiry_notice(within_days):
     else None. Drives the UI's renewal banner.
 
     Returns None for: no/invalid license, the Community baseline, a perpetual
-    license (no `expires`), and one already expired (info() already flips an
-    expired license to Community, so this never fires past the expiry date).
+    license (no `expires`), and one whose grace period has run out (info()
+    flips it to Community). Inside the grace period it returns days_left 0
+    plus in_grace / grace_days_left.
     Otherwise returns {days_left, expires, edition, customer}. days_left is the
     whole-day countdown, rounded UP so a partial final day still counts (44.9
     days left reads as "45"); a valid license therefore never reports 0 here
@@ -285,12 +321,90 @@ def expiry_notice(within_days):
     days_left = math.ceil((float(exp) - time.time()) / _SECONDS_PER_DAY)
     if days_left > within_days:
         return None
-    return {
+    out = {
         "days_left": max(days_left, 0),
         "expires": float(exp),
         "edition": i.get("edition"),
         "customer": i.get("customer"),
     }
+    if i.get("in_grace"):
+        # Already expired, still working: say when it actually stops.
+        out["in_grace"] = True
+        out["grace_days_left"] = max(0, math.ceil(
+            (float(i["grace_ends"]) - time.time()) / _SECONDS_PER_DAY))
+    return out
+
+
+# Days before expiry at which admins are emailed. Inside the grace period the
+# reminder is daily; once it has run out there is one final notice.
+ALERT_TIERS = (60, 30, 14, 7, 3, 1)
+
+
+def alert_state(now=None):
+    """Where the installed license is in its life, for the reminder email.
+    None when there is nothing to say (no/invalid license, perpetual, or not
+    yet inside the first tier). Otherwise {key, phase, days_left, expires,
+    grace_ends, customer, edition}: `phase` is expiring | grace | lapsed and
+    `key` changes each time a new reminder is due."""
+    blob = _raw_license()
+    if not blob:
+        return None
+    p = _payload_for(blob)
+    if "__error__" in p or not p.get("expires"):
+        return None
+    now = time.time() if now is None else now
+    exp = float(p["expires"])
+    grace_ends = exp + _grace_days(p) * _SECONDS_PER_DAY
+    base = {"expires": exp, "grace_ends": grace_ends,
+            "customer": p.get("customer"),
+            "edition": p.get("edition") or "commercial"}
+    if now > grace_ends:
+        return dict(base, phase="lapsed", days_left=0, key="%d:lapsed" % exp)
+    if now > exp:
+        left = max(0, math.ceil((grace_ends - now) / _SECONDS_PER_DAY))
+        return dict(base, phase="grace", days_left=left,
+                    key="%d:grace:%d" % (exp, left))
+    left = math.ceil((exp - now) / _SECONDS_PER_DAY)
+    crossed = [t for t in ALERT_TIERS if left <= t]
+    if not crossed:
+        return None
+    return dict(base, phase="expiring", days_left=left,
+                key="%d:%d" % (exp, min(crossed)))
+
+
+def alert_message(st):
+    """(subject, body) for an alert_state()."""
+    who = ("%s license" % st["edition"].capitalize()) + (
+        " (%s)" % st["customer"] if st.get("customer") else "")
+    if st["phase"] == "expiring":
+        d = st["days_left"]
+        return ("[Certheim] License expires in %d day%s" % (d, "" if d == 1 else "s"),
+                "The %s for this Certheim instance expires on %s.\n\n"
+                "After that date licensed features keep working for a grace "
+                "period that ends on %s. When the grace period ends, automated "
+                "signing stops: certificates are no longer renewed, and ACME, "
+                "EST, SCEP and CMP clients are refused.\n\nRenew the license "
+                "and install it under Admin -> License before then.\n" % (
+                    who, _fmt_day(st["expires"]), _fmt_day(st["grace_ends"])))
+    if st["phase"] == "grace":
+        d = st["days_left"]
+        return ("[Certheim] URGENT: license expired, automation stops in %d day%s" % (
+                    d, "" if d == 1 else "s"),
+                "The %s for this Certheim instance expired on %s.\n\n"
+                "It is in its grace period and still working. On %s automated "
+                "signing stops: certificates will no longer be renewed, and "
+                "ACME, EST, SCEP and CMP clients will be refused. Certificates "
+                "already issued then run out one by one.\n\nInstall a renewed "
+                "license under Admin -> License now.\n" % (
+                    who, _fmt_day(st["expires"]), _fmt_day(st["grace_ends"])))
+    return ("[Certheim] License expired: automated signing has stopped",
+            "The %s for this Certheim instance expired on %s and its grace "
+            "period ended on %s.\n\nLicensed features are now off. "
+            "Certificates are no longer renewed automatically and ACME, EST, "
+            "SCEP and CMP clients are refused, so existing certificates will "
+            "expire unless they are renewed by hand.\n\nInstall a renewed "
+            "license under Admin -> License to restore automation.\n" % (
+                who, _fmt_day(st["expires"]), _fmt_day(st["grace_ends"])))
 
 
 def reset_cache():

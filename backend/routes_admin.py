@@ -1139,6 +1139,28 @@ def admin_delete_template(template_id):
 # ============================================================
 EXPIRY_WARN_THRESHOLDS = (30, 14, 7)
 
+def license_expiry_alert(now=None):
+    """Email the admins as the license approaches expiry (60/30/14/7/3/1
+    days), daily while it is in its grace period, and once when the grace
+    period has run out. Rides the daily expiry-warning pass. Each reminder is
+    sent once (keyed in `license_alert_key`); one that could not be sent is
+    retried on the next pass. Returns the phase alerted, or None."""
+    import licensing
+    st = licensing.alert_state(now)
+    if not st or (get_setting("license_alert_key") or "") == st["key"]:
+        return None
+    to = diagnostics._watchdog_recipients(get_setting, db)
+    subject, body = licensing.alert_message(st)
+    if not diagnostics._send_mail(to, subject, body):
+        log_event("license", "expiry_alert_unsent", phase=st["phase"],
+                  days_left=st["days_left"])
+        return None
+    set_setting("license_alert_key", st["key"])
+    log_event("license", "expiry_alert", phase=st["phase"],
+              days_left=st["days_left"])
+    return st["phase"]
+
+
 @diagnostics.heartbeat("expiry-warn")
 def run_expiry_warnings():
     """Send tiered expiry warnings (30/14/7 days) for issued certs. Each
@@ -1149,6 +1171,10 @@ def run_expiry_warnings():
     try:
         set_setting("last_expiry_warn_at", str(time.time()))
     except Exception:                       # noqa: BLE001
+        pass
+    try:
+        license_expiry_alert()
+    except Exception:                       # noqa: BLE001 - never block the pass
         pass
     # When the inventory alerting engine is present (Commercial+) and licensed it
     # supersedes this jobs-only pass with an inventory-wide one, so there's a

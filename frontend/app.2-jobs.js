@@ -939,6 +939,16 @@ function updateLicenseBanner() {
   const when = days <= 0 ? "today" : days === 1 ? "in 1 day" : `in ${days} days`;
   const edition = n.edition ? n.edition.charAt(0).toUpperCase() + n.edition.slice(1) : "";
   const cust = n.customer ? ` (${n.customer})` : "";
+  if (n.in_grace) {
+    // Already expired and still working: say when it actually stops.
+    const g = n.grace_days_left;
+    const stops = g <= 0 ? "today" : g === 1 ? "in 1 day" : `in ${g} days`;
+    document.getElementById("license-banner-msg").textContent =
+      `Your ${edition} license${cust} has expired. Licensed features, including automated `
+      + `renewal, stop ${stops} — install a renewed license under Admin → License now.`;
+    el.hidden = false;
+    return;
+  }
   document.getElementById("license-banner-msg").textContent =
     `Your ${edition} license${cust} expires ${when}. Renew it before it lapses `
     + `to keep your licensed features — contact your vendor to obtain a new license.`;
