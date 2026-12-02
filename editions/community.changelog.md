@@ -1,5 +1,21 @@
 # Certheim Community edition — changelog
 
+## 6.13.0 — 2026-12-02
+
+_Released 2026-12-02. 1 change since community-v6.12.1._
+
+### Features
+
+- **licensing:** expiry reminders and a grace period so a lapsed license does not stop renewals overnight (`3810bb40`)
+  - Admins are emailed at 60/30/14/7/3/1 days before the license expires, daily during the grace
+    period, and once when it has run out.
+  - An expired license keeps working for a grace period (14 days by default; the signed payload
+    may set grace_days, capped at 60, 0 for none). info() reports in_grace / grace_ends and a
+    warning; the banner and the license diagnostics check say it has expired and when it stops.
+  - After the grace period the behaviour is unchanged: the instance drops to Community and
+    automated signing is refused.
+  Refs #18
+
 ## 6.12.1 — 2026-12-02
 
 _Released 2026-12-02. 1 change since community-v6.12.0._
