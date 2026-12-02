@@ -4,6 +4,7 @@ from flask import Blueprint, abort, g, jsonify, request, session
 import json, re, secrets, sqlite3, string, time, uuid
 from pathlib import Path
 import capabilities
+import diagnostics
 import notify
 import csr_subject
 from app import (  # noqa: E402
@@ -1138,6 +1139,7 @@ def admin_delete_template(template_id):
 # ============================================================
 EXPIRY_WARN_THRESHOLDS = (30, 14, 7)
 
+@diagnostics.heartbeat("expiry-warn")
 def run_expiry_warnings():
     """Send tiered expiry warnings (30/14/7 days) for issued certs. Each
     threshold fires at most once per job (tracked in jobs.expiry_warned).

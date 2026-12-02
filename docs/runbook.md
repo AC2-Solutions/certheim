@@ -203,6 +203,17 @@ email" verifies wiring.
 - **Health**: `curl -sk https://localhost/csr/api/health` → `{"ok":true,...}`.
 - **Logs**: `journalctl -u certheim-api`; audit events also land in the DB
   `audit_log` table (admin Audit panel).
+- **Pass heartbeats and watchdog**: every background pass records when it
+  started, when it last finished cleanly and its last error (settings
+  `pass_<name>_started|ok|error|result`). Admin → Diagnostics shows them as the
+  `scheduler`, `auto-renew-pass` and `delivery-pass` checks, next to
+  `renewals`, `deliveries` and `alert-channel`. At the end of each pass the
+  other passes' heartbeats are checked; one that is overdue (expiry and
+  auto-renew: 48 h, delivery: 2 h) or keeps crashing is emailed to
+  `alert_default_recipients` (or the admins' addresses), repeated daily, with a
+  recovery notice. This runs inside the passes, so it needs no extra timer or
+  CronJob. If every pass is stopped nothing in the app can notice; monitor the
+  timers / CronJobs externally as well.
 - **Expiry warnings**: `certheim-expiry-warn.timer` (daily 06:30 UTC) runs
   `app.run_expiry_warnings()`.
 - **Automated renewal**: `certheim-auto-renew.timer` (daily 07:00 UTC) runs
