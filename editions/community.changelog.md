@@ -1,5 +1,24 @@
 # Certheim Community edition — changelog
 
+## 6.12.1 — 2026-12-02
+
+_Released 2026-12-02. 1 change since community-v6.12.0._
+
+### Fixes & improvements
+
+- **diagnostics:** heartbeat and watchdog for background passes, real delivery and renewal checks (`134809cf`)
+  - Background passes record a heartbeat (started, last clean finish, last error) through a
+    diagnostics.heartbeat decorator; the expiry-warning pass uses it here, the premium passes
+    adopt it in their own modules.
+  - At the end of each pass a watchdog checks the other passes and emails when one is overdue or
+    keeps crashing, repeats daily and sends a recovery notice. No extra timer or CronJob is
+    needed.
+  - New diagnostics checks: auto-renew-pass, delivery-pass, renewals, alert-channel. They skip in
+    editions or setups where the feature is absent or switched off.
+  - check_deliveries queried a table named `deliveries` that never existed, so it always reported
+    "skip". It now reads delivery_state and collection members.
+  Refs #16
+
 ## 6.12.0 — 2026-09-28
 
 _Released 2026-09-28. 2 changes since community-v6.11.0._
