@@ -20,6 +20,8 @@ Security model (see docs/v2-ca-signing-design.md):
     the app pre-checks TTL only for a clean error.
 """
 import os
+import re
+import subprocess
 import envcompat
 import json
 import ssl
@@ -172,6 +174,28 @@ def _http(url, payload=None, token=None, timeout=15, raw=False):
         raise SignError("OpenBao returned a non-JSON response")
 
 
+def _csr_cn_and_sans(csr_pem):
+    """(subject CN or "", [DNS SANs in CSR order]) via openssl. ("", []) when
+    the CSR cannot be parsed; the CA then reports the real problem."""
+    try:
+        proc = subprocess.run(
+            ["openssl", "req", "-noout", "-text"],
+            input=csr_pem if isinstance(csr_pem, str)
+            else csr_pem.decode("utf-8", "replace"),
+            capture_output=True, text=True, timeout=10)
+        if proc.returncode != 0:
+            return "", []
+        out = proc.stdout
+    except Exception:  # noqa: BLE001
+        return "", []
+    cn = ""
+    m = re.search(r"^\s*Subject:(.*)$", out, re.M)
+    if m:
+        c = re.search(r"CN\s*=\s*([^,/\n]+)", m.group(1))
+        cn = c.group(1).strip() if c else ""
+    return cn, [d.strip() for d in re.findall(r"DNS:([^,\s]+)", out)]
+
+
 def _redact(url):
     # never echo a token-bearing path; the path itself is safe to log
     return url
@@ -231,6 +255,15 @@ def _sign_openbao(csr_pem, template, actor=None):
         _cfg("openbao_default_role", "CERTHEIM_OPENBAO_ROLE", "certinel")
     token = _obo_token(addr, _openbao_login(addr), actor)
     payload = {"csr": csr_pem, "format": "pem"}
+    # A SAN-only CSR (empty subject: what cert-manager, Caddy and other ACME
+    # clients send, and what RFC 8555 recommends) has no common name, and a PKI
+    # role that takes the CN from the CSR rejects it with "the common_name
+    # field is required". Name the first DNS SAN as the common name; the SANs
+    # themselves still come from the CSR and the role still decides whether
+    # that name is allowed.
+    cn, sans = _csr_cn_and_sans(csr_pem)
+    if not cn and sans:
+        payload["common_name"] = sans[0]
     ttl = (template or {}).get("max_ttl")
     if ttl:
         try:
