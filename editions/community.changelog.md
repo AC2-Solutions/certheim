@@ -1,5 +1,18 @@
 # Certheim Community edition — changelog
 
+## 6.13.1 — 2026-12-03
+
+_Released 2026-12-03. 1 change since community-v6.13.0._
+
+### Fixes & improvements
+
+- **sign:** send a common name for SAN-only CSRs to OpenBao (`d289d751`)
+  ACME clients send a CSR with an empty subject and the names in subjectAltName. A PKI role that
+  takes the common name from the CSR rejects that with "the common_name field is required", so every
+  such order failed. When the CSR has no CN, name its first DNS SAN as the common name; the SANs
+  still come from the CSR and the role still decides whether the name is allowed.
+  Refs #8, #25
+
 ## 6.13.0 — 2026-12-02
 
 _Released 2026-12-02. 1 change since community-v6.12.1._
